@@ -1,0 +1,42 @@
+{
+  "summary": "Backend-only end-to-end testing for Novedades Leonel API. Wrote /app/backend/tests/test_backend.py with 31 pytest cases covering all endpoints from the review request: health, auth (admin login + cookie/Bearer), public catalog (products with category/q filters; dishes), public orders (creation with server-side total/points calc, validation, lookup), loyalty (404 + existing customer), raffles (list, only_active, enter, unknown), and full admin surface (orders status flow + loyalty credit on 'entregado', products CRUD, dish availability toggle, loyalty adjust + tier recalc, raffles create/draw with and without participants, stats shape + auth gate). All 31 tests pass against the public REACT_APP_BACKEND_URL.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_backend.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "auth_utils.require_admin: imports `from server import db` lazily to avoid circular ref - acceptable but consider moving the Mongo client into its own module (db.py) to remove the cycle entirely.",
+    "server.py uses deprecated FastAPI @app.on_event('startup'/'shutdown'). Migrate to lifespan context manager (FastAPI >=0.93) before upgrade.",
+    "Cookie is set with secure=False and samesite='lax'. For production behind HTTPS (preview URL is HTTPS) prefer secure=True and consider samesite='none' if frontend is on a different origin from backend - otherwise cross-site requests will not send the cookie. Bearer token already works as a fallback.",
+    "CORS_ORIGINS='*' combined with allow_credentials=True is technically invalid per CORS spec (browsers reject credentialed requests with wildcard origin). Replace with explicit origin list (e.g. the preview URL).",
+    "POST /api/orders does not enforce rate limiting or any anti-spam since it is fully public (no auth, only phone). Consider basic per-IP/phone throttling.",
+    "POST /api/raffles/{id}/enter computes ticket_no as `L-{1000 + len(participants) + 1}`. With concurrent inserts under load, two participants could receive the same ticket. Use $size of result after $push or an atomic counter for guaranteed uniqueness.",
+    "GET /api/admin/stats: 'delivered_orders' / 'revenue_total' aggregate across ALL time despite the variable being named 'delivered_today_pipeline' - either implement the today filter or rename keys/var to avoid misleading semantics.",
+    "Order status flow allows direct 'pendiente' -> 'entregado' (skipping 'aceptado'). If business rule requires sequencing, add a transition guard.",
+    "models.OrderIn requires 'items' but server only validates non-empty after parsing. Pydantic Field(min_length=1) on items would surface a 422 with a clearer message.",
+    "Customer phone is the implicit primary key but no normalization (whitespace/format) is performed beyond strip() - users could accidentally create duplicates ('999-456' vs '999456').",
+    "JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD live in /app/backend/.env in plain text. Acceptable for preview but make sure they are rotated for production deployment.",
+    "seed.py runs on every startup; verify it is idempotent for products/dishes/raffles, otherwise duplicates will accumulate on restarts."
+  ],
+  "updated_files": [
+    "/app/backend/tests/__init__.py (new)",
+    "/app/backend/tests/test_backend.py (new)"
+  ],
+  "success_rate": {"backend": "100% (31/31)", "frontend": "not tested (backend-only request)"},
+  "test_credentials": "admin@novedadesleonel.com / admin123 (from /app/memory/test_credentials.md). Both Bearer token and httpOnly cookie auth verified.",
+  "seed_data_creation": "Tests create TEST_ prefixed products, raffles, customers (phones 99945xxxxx, 99950xxxxx, 99960xxxxx, 99970xxxxx, 99980xxxxx, 99990xxx*) and orders. Test products and test raffles are deleted at the end of their tests; customers and orders are intentionally left to validate persistence and can be cleaned manually if needed.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Pytest suite at /app/backend/tests/test_backend.py is the regression suite - run `cd /app && python -m pytest backend/tests/test_backend.py -v --junitxml=/app/test_reports/pytest/pytest_results.xml`. The shared `http` session-scoped fixture retains cookies across tests; tests that intentionally need an unauthenticated state (test_me_requires_admin, test_admin_orders_requires_auth, test_stats_requires_auth) use plain requests.get instead of the fixture - keep this pattern when adding similar negative tests. Frontend testing was NOT requested and was NOT performed.",
+  "rca of the issue": "N/A - no production bugs found. Initial 3 test failures were a test-design issue (session cookie reuse) and were fixed in the test file itself, not the backend code."
+}
